@@ -3,13 +3,30 @@ require('dotenv').config({ quiet: true });
 const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/db');
+const noteRoutes = require('./routes/noteRoutes');
+const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 
 // Global middleware
-app.use(cors());
+// CORS: only grant access to the configured frontend origin (plus tools with no Origin header)
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      callback(null, !origin || origin === CLIENT_URL);
+    },
+  })
+);
 app.use(express.json());
+
+// API routes
+app.use('/api/notes', noteRoutes);
+
+// 404 handler and centralized error handler (must stay after routes)
+app.use(notFound);
+app.use(errorHandler);
 
 const startServer = async () => {
   try {
