@@ -1,0 +1,14 @@
+# Local MongoDB for Smart Notes (development)
+# Usage: docker compose up -d
+services:
+  mongodb:
+    image: mongo:8
+    container_name: smart-notes-mongo
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - smart-notes-mongo-data:/data/db
+
+volumes:
+  smart-notes-mongo-data:
