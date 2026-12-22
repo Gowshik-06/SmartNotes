@@ -12,6 +12,12 @@ const todoSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    topic: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: [50, 'Topic must be 50 characters or fewer'],
+    },
   },
   {
     timestamps: true,

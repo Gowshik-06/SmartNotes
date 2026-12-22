@@ -1,6 +1,7 @@
 const Todo = require('../models/Todo');
 
 const MAX_TITLE_LENGTH = 100;
+const MAX_TOPIC_LENGTH = 50;
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
 
 const validateTitle = (title) => {
@@ -15,16 +16,31 @@ const validateTitle = (title) => {
   return null;
 };
 
+const validateTopic = (topic) => {
+  if (typeof topic !== 'string') {
+    return 'Topic must be a string';
+  }
+
+  if (topic.trim().length > MAX_TOPIC_LENGTH) {
+    return `Topic must be ${MAX_TOPIC_LENGTH} characters or fewer`;
+  }
+
+  return null;
+};
+
+// Escape regex special characters so topic filter matches literally
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const isValidTodoId = (id) => typeof id === 'string' && OBJECT_ID_PATTERN.test(id);
 
 const sendError = (res, statusCode, message) =>
   res.status(statusCode).json({ success: false, message });
 
-// @desc    Get all todos, optionally filtered by ?completed=true|false
+// @desc    Get all todos, optionally filtered by ?completed=true|false and ?topic=name
 // @route   GET /api/todos
 const getTodos = async (req, res, next) => {
   try {
-    const { completed } = req.query;
+    const { completed, topic } = req.query;
     const filter = {};
 
     if (completed !== undefined) {
@@ -32,6 +48,10 @@ const getTodos = async (req, res, next) => {
         return sendError(res, 400, 'completed filter must be true or false');
       }
       filter.completed = completed === 'true';
+    }
+
+    if (typeof topic === 'string' && topic.trim() !== '') {
+      filter.topic = { $regex: `^${escapeRegex(topic.trim())}$`, $options: 'i' };
     }
 
     const todos = await Todo.find(filter).sort({ completed: 1, createdAt: -1, _id: -1 });
@@ -50,7 +70,7 @@ const getTodos = async (req, res, next) => {
 // @route   POST /api/todos
 const createTodo = async (req, res, next) => {
   try {
-    const { title, completed } = req.body || {};
+    const { title, completed, topic } = req.body || {};
     const validationError = validateTitle(title);
 
     if (validationError) {
@@ -61,9 +81,17 @@ const createTodo = async (req, res, next) => {
       return sendError(res, 400, 'completed must be a boolean');
     }
 
+    if (topic !== undefined) {
+      const topicError = validateTopic(topic);
+      if (topicError) {
+        return sendError(res, 400, topicError);
+      }
+    }
+
     const todo = await Todo.create({
       title: title.trim(),
       ...(completed !== undefined ? { completed } : {}),
+      topic: topic !== undefined ? topic.trim() : '',
     });
 
     return res.status(201).json({
@@ -86,7 +114,7 @@ const updateTodo = async (req, res, next) => {
       return sendError(res, 400, 'Invalid todo ID');
     }
 
-    const { title, completed } = req.body || {};
+    const { title, completed, topic } = req.body || {};
     const updates = {};
 
     if (title !== undefined) {
@@ -104,8 +132,16 @@ const updateTodo = async (req, res, next) => {
       updates.completed = completed;
     }
 
+    if (topic !== undefined) {
+      const topicError = validateTopic(topic);
+      if (topicError) {
+        return sendError(res, 400, topicError);
+      }
+      updates.topic = topic.trim();
+    }
+
     if (Object.keys(updates).length === 0) {
-      return sendError(res, 400, 'Provide title or completed to update');
+      return sendError(res, 400, 'Provide title, completed, or topic to update');
     }
 
     const todo = await Todo.findByIdAndUpdate(id, updates, {

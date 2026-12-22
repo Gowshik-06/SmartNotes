@@ -3,42 +3,59 @@ import { ArrowLeft, Check, CircleAlert, LoaderCircle } from 'lucide-react';
 import { getErrorMessage } from '../api/notesApi';
 
 const MAX_TITLE_LENGTH = 100;
+const MAX_TOPIC_LENGTH = 50;
 
-const validateTitle = (title) => {
-  const trimmed = title.trim();
-  if (!trimmed) return 'Title is required';
-  if (trimmed.length > MAX_TITLE_LENGTH) {
-    return `Title must be ${MAX_TITLE_LENGTH} characters or fewer`;
+const validateFields = (title, topic) => {
+  const errors = {};
+  const trimmedTitle = title.trim();
+  const trimmedTopic = topic.trim();
+
+  if (!trimmedTitle) {
+    errors.title = 'Title is required';
+  } else if (trimmedTitle.length > MAX_TITLE_LENGTH) {
+    errors.title = `Title must be ${MAX_TITLE_LENGTH} characters or fewer`;
   }
-  return '';
+
+  if (trimmedTopic.length > MAX_TOPIC_LENGTH) {
+    errors.topic = `Topic must be ${MAX_TOPIC_LENGTH} characters or fewer`;
+  }
+
+  return errors;
 };
 
-function TodoEditor({ initialTodo, onSave, onCancel }) {
+function TodoEditor({ initialTodo, initialTopic = '', existingTopics = [], onSave, onCancel }) {
   const isEditing = Boolean(initialTodo);
   const [title, setTitle] = useState(initialTodo?.title ?? '');
+  const [topic, setTopic] = useState(initialTodo ? (initialTodo.topic ?? '') : initialTopic);
   const [completed, setCompleted] = useState(Boolean(initialTodo?.completed));
-  const [titleError, setTitleError] = useState('');
+  const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   const handleTitleChange = (event) => {
     setTitle(event.target.value);
-    if (titleError) setTitleError('');
+    if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
+    if (formError) setFormError('');
+  };
+
+  const handleTopicChange = (event) => {
+    setTopic(event.target.value);
+    if (errors.topic) setErrors((prev) => ({ ...prev, topic: undefined }));
     if (formError) setFormError('');
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
 
-    const nextError = validateTitle(title);
-    setTitleError(nextError);
-    if (nextError) return;
+    const nextErrors = validateFields(title, topic);
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
 
     setIsSaving(true);
     setFormError('');
 
     try {
-      await onSave({ title: title.trim(), completed });
+      await onSave({ title: title.trim(), topic: topic.trim(), completed });
     } catch (error) {
       setFormError(getErrorMessage(error, 'Could not save the todo. Please try again.'));
       setIsSaving(false);
@@ -58,14 +75,14 @@ function TodoEditor({ initialTodo, onSave, onCancel }) {
       </button>
 
       <div className="editor__header">
-        <p className="editor__eyebrow">{isEditing ? 'Edit todo' : 'New todo'}</p>
+        <p className="editor__eyebrow">{isEditing ? 'Edit task' : 'New task'}</p>
         <h1 className="editor__heading" id="todo-editor-heading">
-          {isEditing ? 'Update your todo' : 'Add a new todo'}
+          {isEditing ? 'Update your task' : 'Add a new task'}
         </h1>
         <p className="editor__subtitle">
           {isEditing
-            ? 'Edit the title or update its completion status.'
-            : 'Write a short task title and save it to your list.'}
+            ? 'Edit the task title, move it to another topic, or update its completion status.'
+            : 'Assign a topic to group related tasks together, or leave it blank for General.'}
         </p>
       </div>
 
@@ -88,20 +105,56 @@ function TodoEditor({ initialTodo, onSave, onCancel }) {
           </div>
           <input
             id="todo-title"
-            className={`field__input${titleError ? ' field__input--invalid' : ''}`}
+            className={`field__input${errors.title ? ' field__input--invalid' : ''}`}
             type="text"
             value={title}
             onChange={handleTitleChange}
-            placeholder="e.g. Call the electrician"
+            placeholder="e.g. Finish database assignment"
             maxLength={MAX_TITLE_LENGTH}
             disabled={isSaving}
-            aria-invalid={titleError ? 'true' : 'false'}
-            aria-describedby={titleError ? 'todo-title-error' : undefined}
+            aria-invalid={errors.title ? 'true' : 'false'}
+            aria-describedby={errors.title ? 'todo-title-error' : undefined}
             autoFocus
           />
-          {titleError && (
+          {errors.title && (
             <p className="field__error" id="todo-title-error" role="alert">
-              {titleError}
+              {errors.title}
+            </p>
+          )}
+        </div>
+
+        <div className="field">
+          <div className="field__meta">
+            <label className="field__label" htmlFor="todo-topic">
+              Topic (optional)
+            </label>
+            <span className="field__counter" aria-hidden="true">
+              {topic.length}/{MAX_TOPIC_LENGTH}
+            </span>
+          </div>
+          <input
+            id="todo-topic"
+            className={`field__input${errors.topic ? ' field__input--invalid' : ''}`}
+            type="text"
+            list="todo-topic-options"
+            value={topic}
+            onChange={handleTopicChange}
+            placeholder="e.g. College Work, Personal, Project Development"
+            maxLength={MAX_TOPIC_LENGTH}
+            disabled={isSaving}
+            aria-invalid={errors.topic ? 'true' : 'false'}
+            aria-describedby={errors.topic ? 'todo-topic-error' : undefined}
+          />
+          {existingTopics.length > 0 && (
+            <datalist id="todo-topic-options">
+              {existingTopics.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          )}
+          {errors.topic && (
+            <p className="field__error" id="todo-topic-error" role="alert">
+              {errors.topic}
             </p>
           )}
         </div>
@@ -131,7 +184,7 @@ function TodoEditor({ initialTodo, onSave, onCancel }) {
             ) : (
               <Check size={17} aria-hidden="true" />
             )}
-            {isSaving ? 'Saving...' : isEditing ? 'Save changes' : 'Save todo'}
+            {isSaving ? 'Saving...' : isEditing ? 'Save changes' : 'Save task'}
           </button>
         </div>
       </form>

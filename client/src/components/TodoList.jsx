@@ -1,60 +1,88 @@
-import { Check, Pencil, Trash2 } from 'lucide-react';
+import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
 
-function TodoList({ todos, onToggle, onEdit, onDelete, busyId }) {
+function TodoList({ groups, onToggle, onEdit, onDelete, onAddToTopic, busyId }) {
   return (
-    <ul className="todo-list" aria-label="Todo items">
-      {todos.map((todo) => {
-        const isBusy = busyId === todo._id;
-
-        return (
-          <li
-            key={todo._id}
-            className={`todo-item${todo.completed ? ' todo-item--completed' : ''}`}
-          >
+    <div className="todo-groups">
+      {groups.map((group) => (
+        <section
+          key={group.key}
+          className="todo-group"
+          aria-label={`${group.label} tasks`}
+        >
+          <div className="todo-group__header">
+            <div className="todo-group__title-row">
+              <h2 className="todo-group__title">{group.label}</h2>
+              <span className="todo-group__count">
+                {group.items.length} {group.items.length === 1 ? 'task' : 'tasks'}
+              </span>
+            </div>
             <button
               type="button"
-              className="todo-item__check"
-              onClick={() => onToggle(todo)}
-              disabled={isBusy}
-              aria-pressed={todo.completed}
-              aria-label={
-                todo.completed
-                  ? `Mark incomplete: ${todo.title}`
-                  : `Mark complete: ${todo.title}`
-              }
-              title={todo.completed ? 'Mark incomplete' : 'Mark complete'}
+              className="btn btn--secondary todo-group__add"
+              onClick={() => onAddToTopic(group.topicValue)}
+              aria-label={`Add task to ${group.label}`}
             >
-              {todo.completed && <Check size={14} strokeWidth={2.75} aria-hidden="true" />}
+              <Plus size={15} aria-hidden="true" />
+              Add task
             </button>
+          </div>
 
-            <span className="todo-item__title">{todo.title}</span>
+          <ul className="todo-list" aria-label={`${group.label} list`}>
+            {group.items.map((todo) => {
+              const isBusy = busyId === todo._id;
 
-            <div className="todo-item__actions">
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => onEdit(todo)}
-                disabled={isBusy}
-                aria-label={`Edit todo: ${todo.title}`}
-                title="Edit todo"
-              >
-                <Pencil size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="icon-button icon-button--danger"
-                onClick={() => onDelete(todo)}
-                disabled={isBusy}
-                aria-label={`Delete todo: ${todo.title}`}
-                title="Delete todo"
-              >
-                <Trash2 size={16} aria-hidden="true" />
-              </button>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+              return (
+                <li
+                  key={todo._id}
+                  className={`todo-item${todo.completed ? ' todo-item--completed' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className="todo-item__check"
+                    onClick={() => onToggle(todo)}
+                    disabled={isBusy}
+                    aria-pressed={todo.completed}
+                    aria-label={
+                      todo.completed
+                        ? `Mark incomplete: ${todo.title}`
+                        : `Mark complete: ${todo.title}`
+                    }
+                    title={todo.completed ? 'Mark incomplete' : 'Mark complete'}
+                  >
+                    {todo.completed && <Check size={14} strokeWidth={2.75} aria-hidden="true" />}
+                  </button>
+
+                  <span className="todo-item__title">{todo.title}</span>
+
+                  <div className="todo-item__actions">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      onClick={() => onEdit(todo)}
+                      disabled={isBusy}
+                      aria-label={`Edit todo: ${todo.title}`}
+                      title="Edit task"
+                    >
+                      <Pencil size={16} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button icon-button--danger"
+                      onClick={() => onDelete(todo)}
+                      disabled={isBusy}
+                      aria-label={`Delete todo: ${todo.title}`}
+                      title="Delete task"
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
 

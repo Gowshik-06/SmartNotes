@@ -31,6 +31,34 @@ import './App.css';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SUCCESS_NOTICE_MS = 4000;
+const GENERAL_TOPIC_KEY = '__general__';
+
+// Group todos by topic (case-insensitive) while keeping first seen display casing
+const groupTodosByTopic = (todos) => {
+  const map = new Map();
+
+  for (const todo of todos) {
+    const rawTopic = typeof todo.topic === 'string' ? todo.topic.trim() : '';
+    const key = rawTopic ? rawTopic.toLowerCase() : GENERAL_TOPIC_KEY;
+
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        label: rawTopic || 'General',
+        topicValue: rawTopic,
+        items: [],
+      });
+    }
+
+    map.get(key).items.push(todo);
+  }
+
+  return [...map.values()].sort((a, b) => {
+    if (a.key === GENERAL_TOPIC_KEY) return 1;
+    if (b.key === GENERAL_TOPIC_KEY) return -1;
+    return a.label.localeCompare(b.label);
+  });
+};
 
 function App() {
   // Notes data
@@ -59,9 +87,11 @@ function App() {
   const [todosLoading, setTodosLoading] = useState(false);
   const [todosError, setTodosError] = useState('');
   const [todosRefreshKey, setTodosRefreshKey] = useState(0);
-  // null = todo list, { todo: null } = new todo, { todo } = edit todo
+  // null = todo list, { todo: null, initialTopic } = new todo, { todo } = edit todo
   const [todoEditor, setTodoEditor] = useState(null);
   const [busyTodoId, setBusyTodoId] = useState(null);
+  const [selectedTopic, setSelectedTopic] = useState('');
+  const [selectedTopicLabel, setSelectedTopicLabel] = useState('');
 
   // Debounce the search input so the API is not called on every keystroke
   useEffect(() => {
@@ -147,6 +177,8 @@ function App() {
     setNotice(null);
     setEditor(null);
     setTodoEditor(null);
+    setSelectedTopic('');
+    setSelectedTopicLabel('');
     setShowTodos((current) => !current);
   };
 
@@ -284,15 +316,28 @@ function App() {
   };
 
   const editingTodo = todoEditor?.todo ?? null;
+  const todoGroups = groupTodosByTopic(todos);
+  const existingTopics = todoGroups
+    .filter((group) => group.key !== GENERAL_TOPIC_KEY)
+    .map((group) => group.label);
+  const visibleTodoGroups = selectedTopic
+    ? todoGroups.filter((group) => group.key === selectedTopic)
+    : todoGroups;
+  const visibleTodoCount = visibleTodoGroups.reduce((sum, group) => sum + group.items.length, 0);
 
-  const openCreateTodo = () => {
+  const selectTopicFilter = (key, label = '') => {
+    setSelectedTopic(key);
+    setSelectedTopicLabel(label);
+  };
+
+  const openCreateTodo = (initialTopic = '') => {
     setNotice(null);
-    setTodoEditor({ todo: null });
+    setTodoEditor({ todo: null, initialTopic });
   };
 
   const openEditTodo = (todo) => {
     setNotice(null);
-    setTodoEditor({ todo });
+    setTodoEditor({ todo, initialTopic: '' });
   };
 
   const handleSaveTodo = async (values) => {
@@ -311,10 +356,20 @@ function App() {
     }
 
     setTodoEditor(null);
+
+    // When creating under a topic while another filter is active, switch so the new task is visible
+    if (!isEditing && selectedTopic) {
+      const savedTopic = (values.topic || '').trim();
+      const savedKey = savedTopic ? savedTopic.toLowerCase() : GENERAL_TOPIC_KEY;
+      if (savedKey !== selectedTopic) {
+        selectTopicFilter(savedKey, savedTopic || 'General');
+      }
+    }
+
     setNotice({
       type: 'success',
       message:
-        response.message || (isEditing ? 'Todo updated successfully' : 'Todo created successfully'),
+        response.message || (isEditing ? 'Task updated successfully' : 'Task created successfully'),
     });
     refreshTodos();
   };
@@ -381,17 +436,49 @@ function App() {
       );
     }
 
-    if (todos.length === 0) {
+    if (todos.length === 0 && !selectedTopic) {
       return (
         <EmptyState
           icon={CheckSquare}
           title="No todos yet"
-          description="Keep track of quick tasks alongside your notes. Add your first todo to get started."
+          description="Organize tasks into topics like College Work, Personal, or Project Development."
           action={
-            <button type="button" className="btn btn--primary" onClick={openCreateTodo}>
+            <button type="button" className="btn btn--primary" onClick={() => openCreateTodo('')}>
               <Plus size={16} aria-hidden="true" />
-              Add your first todo
+              Add your first task
             </button>
+          }
+        />
+      );
+    }
+
+    if (visibleTodoGroups.length === 0) {
+      const label = selectedTopicLabel || 'this topic';
+      const topicPrefill = selectedTopic === GENERAL_TOPIC_KEY ? '' : selectedTopicLabel;
+
+      return (
+        <EmptyState
+          icon={CheckSquare}
+          title={`No tasks in ${label}`}
+          description="Add a new task under this topic or return to All Tasks."
+          action={
+            <div className="todo-empty-actions">
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => openCreateTodo(topicPrefill)}
+              >
+                <Plus size={16} aria-hidden="true" />
+                Add task
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={() => selectTopicFilter('')}
+              >
+                All Tasks
+              </button>
+            </div>
           }
         />
       );
@@ -399,10 +486,11 @@ function App() {
 
     return (
       <TodoList
-        todos={todos}
+        groups={visibleTodoGroups}
         onToggle={handleToggleTodo}
         onEdit={openEditTodo}
         onDelete={handleDeleteTodo}
+        onAddToTopic={openCreateTodo}
         busyId={busyTodoId}
       />
     );
@@ -417,6 +505,8 @@ function App() {
           <main className="main">
             <TodoEditor
               initialTodo={editingTodo}
+              initialTopic={todoEditor.initialTopic || ''}
+              existingTopics={existingTopics}
               onSave={handleSaveTodo}
               onCancel={() => setTodoEditor(null)}
             />
@@ -428,19 +518,54 @@ function App() {
               <div className="todo-header__right">
                 {!todosLoading && !todosError && (
                   <span className="notes-heading__count" aria-live="polite">
-                    {todos.length} {todos.length === 1 ? 'todo' : 'todos'}
+                    {visibleTodoCount} {visibleTodoCount === 1 ? 'task' : 'tasks'}
                   </span>
                 )}
                 <button
                   type="button"
                   className="btn btn--primary"
-                  onClick={openCreateTodo}
+                  onClick={() =>
+                    openCreateTodo(
+                      selectedTopic && selectedTopic !== GENERAL_TOPIC_KEY
+                        ? selectedTopicLabel
+                        : ''
+                    )
+                  }
                 >
                   <Plus size={18} aria-hidden="true" />
-                  New Todo
+                  New Task
                 </button>
               </div>
             </div>
+
+            {!todosLoading && !todosError && todoGroups.length > 0 && (
+              <nav className="todo-filters" aria-label="Filter tasks by topic">
+                <button
+                  type="button"
+                  className={`todo-filter${selectedTopic === '' ? ' todo-filter--active' : ''}`}
+                  aria-pressed={selectedTopic === ''}
+                  onClick={() => selectTopicFilter('')}
+                >
+                  All Tasks
+                  <span className="todo-filter__count">{todos.length}</span>
+                </button>
+                {todoGroups.map((group) => {
+                  const isActive = selectedTopic === group.key;
+                  return (
+                    <button
+                      key={group.key}
+                      type="button"
+                      className={`todo-filter${isActive ? ' todo-filter--active' : ''}`}
+                      aria-pressed={isActive}
+                      onClick={() => selectTopicFilter(group.key, group.label)}
+                    >
+                      {group.label}
+                      <span className="todo-filter__count">{group.items.length}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
 
             {notice && (
               <Notice
