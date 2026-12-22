@@ -4,6 +4,7 @@ const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/db');
 const noteRoutes = require('./routes/noteRoutes');
+const todoRoutes = require('./routes/todoRoutes');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 
 const app = express();
@@ -23,6 +24,7 @@ app.use(express.json());
 
 // API routes
 app.use('/api/notes', noteRoutes);
+app.use('/api/todos', todoRoutes);
 
 // 404 handler and centralized error handler (must stay after routes)
 app.use(notFound);
