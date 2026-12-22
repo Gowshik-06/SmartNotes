@@ -116,9 +116,17 @@ function App() {
     const isEditing = Boolean(editingNote);
 
     // Errors are thrown to NoteEditor, which shows them inside the form
-    const response = isEditing
-      ? await updateNote(editingNote._id, values)
-      : await createNote(values);
+    let response;
+    try {
+      response = isEditing
+        ? await updateNote(editingNote._id, values)
+        : await createNote(values);
+    } catch (error) {
+      if (isEditing && error?.response?.status === 404) {
+        refreshNotes();
+      }
+      throw error;
+    }
 
     setEditor(null);
     setNotice({
@@ -126,7 +134,15 @@ function App() {
       message:
         response.message || (isEditing ? 'Note updated successfully' : 'Note created successfully'),
     });
-    refreshNotes();
+
+    // Clear any active search after creating a note so the new note is visible immediately
+    if (!isEditing && (searchTerm || debouncedSearch)) {
+      setSearchTerm('');
+      setDebouncedSearch('');
+    }
+    if (isEditing || !debouncedSearch) {
+      refreshNotes();
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -145,6 +161,10 @@ function App() {
         type: 'error',
         message: getErrorMessage(error, 'Could not delete the note. Please try again.'),
       });
+      // Resync the grid when the note was already removed elsewhere
+      if (error?.response?.status === 404) {
+        refreshNotes();
+      }
     } finally {
       setIsDeleting(false);
     }
