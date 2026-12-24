@@ -20,6 +20,14 @@
   --color-error-bg: #f3e4e1;
   --color-error-text: #8a3a30;
 
+  /* Calendar / date markers (derived from the approved pastels) */
+  --color-note-bg: #e9e4f2;
+  --color-note-text: #4a3f63;
+  --color-note-dot: #8c7bb0;
+  --color-task-bg: #e5ede2;
+  --color-task-text: #2c5237;
+  --color-task-dot: #6f9a75;
+
   /* Typography */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 

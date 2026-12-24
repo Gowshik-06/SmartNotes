@@ -1,6 +1,12 @@
-import { CheckSquare, NotebookPen } from 'lucide-react';
+import { CalendarDays, CheckSquare, NotebookPen } from 'lucide-react';
 
-function Header({ showTodos = false, onToggleTodos }) {
+const NAV_ITEMS = [
+  { id: 'notes', label: 'Notes', icon: NotebookPen },
+  { id: 'todos', label: 'Todos', icon: CheckSquare },
+  { id: 'calendar', label: 'Calendar', icon: CalendarDays },
+];
+
+function Header({ activeView = 'notes', onChangeView }) {
   return (
     <header className="header">
       <div className="header__inner">
@@ -14,24 +20,24 @@ function Header({ showTodos = false, onToggleTodos }) {
           </span>
         </div>
 
-        {onToggleTodos && (
-          <button
-            type="button"
-            className="btn btn--secondary header__toggle"
-            onClick={onToggleTodos}
-          >
-            {showTodos ? (
-              <>
-                <NotebookPen size={16} aria-hidden="true" />
-                Notes
-              </>
-            ) : (
-              <>
-                <CheckSquare size={16} aria-hidden="true" />
-                Todos
-              </>
-            )}
-          </button>
+        {onChangeView && (
+          <nav className="header__nav" aria-label="Application views">
+            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+              const isActive = activeView === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`header__tab${isActive ? ' header__tab--active' : ''}`}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onChangeView(id)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
         )}
       </div>
     </header>

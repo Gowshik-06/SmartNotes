@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, CircleAlert, LoaderCircle } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, LoaderCircle, X } from 'lucide-react';
 import { getErrorMessage } from '../api/notesApi';
 
 const MAX_TITLE_LENGTH = 100;
@@ -23,10 +23,18 @@ const validateFields = (title, topic) => {
   return errors;
 };
 
-function TodoEditor({ initialTodo, initialTopic = '', existingTopics = [], onSave, onCancel }) {
+function TodoEditor({
+  initialTodo,
+  initialTopic = '',
+  initialDueDate = '',
+  existingTopics = [],
+  onSave,
+  onCancel,
+}) {
   const isEditing = Boolean(initialTodo);
   const [title, setTitle] = useState(initialTodo?.title ?? '');
   const [topic, setTopic] = useState(initialTodo ? (initialTodo.topic ?? '') : initialTopic);
+  const [dueDate, setDueDate] = useState(initialTodo?.dueDate ?? initialDueDate);
   const [completed, setCompleted] = useState(Boolean(initialTodo?.completed));
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -55,7 +63,7 @@ function TodoEditor({ initialTodo, initialTopic = '', existingTopics = [], onSav
     setFormError('');
 
     try {
-      await onSave({ title: title.trim(), topic: topic.trim(), completed });
+      await onSave({ title: title.trim(), topic: topic.trim(), completed, dueDate });
     } catch (error) {
       setFormError(getErrorMessage(error, 'Could not save the todo. Please try again.'));
       setIsSaving(false);
@@ -81,8 +89,8 @@ function TodoEditor({ initialTodo, initialTopic = '', existingTopics = [], onSav
         </h1>
         <p className="editor__subtitle">
           {isEditing
-            ? 'Edit the task title, move it to another topic, or update its completion status.'
-            : 'Assign a topic to group related tasks together, or leave it blank for General.'}
+            ? 'Edit the task title, topic, due date, or completion status.'
+            : 'Assign a topic to group related tasks, optionally add a due date for the calendar, or leave the topic blank for General.'}
         </p>
       </div>
 
@@ -157,6 +165,37 @@ function TodoEditor({ initialTodo, initialTopic = '', existingTopics = [], onSav
               {errors.topic}
             </p>
           )}
+        </div>
+
+        <div className="field">
+          <label className="field__label" htmlFor="todo-due-date">
+            Due date (optional)
+          </label>
+          <div className="date-field">
+            <input
+              id="todo-due-date"
+              className="field__input date-field__input"
+              type="date"
+              value={dueDate}
+              onChange={(event) => {
+                setDueDate(event.target.value);
+                if (formError) setFormError('');
+              }}
+              disabled={isSaving}
+            />
+            {dueDate && (
+              <button
+                type="button"
+                className="btn btn--secondary date-field__clear"
+                onClick={() => setDueDate('')}
+                disabled={isSaving}
+                aria-label="Clear due date"
+              >
+                <X size={15} aria-hidden="true" />
+                Clear
+              </button>
+            )}
+          </div>
         </div>
 
         <label className="todo-editor__checkbox">

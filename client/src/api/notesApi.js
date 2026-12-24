@@ -7,22 +7,33 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Fetch all notes, or search notes by title when a keyword is provided
-export const getNotes = async ({ search = '', signal } = {}) => {
-  const params = search ? { search } : {};
+// Fetch all notes, optionally filtered by title search and/or scheduled date range
+export const getNotes = async ({ search = '', startDate, endDate, signal } = {}) => {
+  const params = {};
+  if (search) params.search = search;
+  if (startDate) params.startDate = startDate;
+  if (endDate) params.endDate = endDate;
   const { data } = await api.get('/notes', { params, signal });
   return data;
 };
 
 // Create a new note
-export const createNote = async ({ title, content }) => {
-  const { data } = await api.post('/notes', { title, content });
+export const createNote = async ({ title, content, scheduledDate }) => {
+  const { data } = await api.post('/notes', {
+    title,
+    content,
+    ...(scheduledDate !== undefined ? { scheduledDate } : {}),
+  });
   return data;
 };
 
 // Update an existing note
-export const updateNote = async (id, { title, content }) => {
-  const { data } = await api.put(`/notes/${id}`, { title, content });
+export const updateNote = async (id, { title, content, scheduledDate }) => {
+  const { data } = await api.put(`/notes/${id}`, {
+    title,
+    content,
+    ...(scheduledDate !== undefined ? { scheduledDate } : {}),
+  });
   return data;
 };
 

@@ -14,6 +14,7 @@ import NotesGrid from './components/NotesGrid';
 import NoteEditor from './components/NoteEditor';
 import TodoList from './components/TodoList';
 import TodoEditor from './components/TodoEditor';
+import CalendarView from './components/CalendarView';
 import EmptyState from './components/EmptyState';
 import LoadingState from './components/LoadingState';
 import Notice from './components/Notice';
@@ -27,11 +28,17 @@ import {
   updateNote,
 } from './api/notesApi';
 import { createTodo, deleteTodo, getTodos, updateTodo } from './api/todosApi';
+import { getTodayKey } from './utils/dateUtils';
 import './App.css';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SUCCESS_NOTICE_MS = 4000;
 const GENERAL_TOPIC_KEY = '__general__';
+const TODO_STATUS_FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'completed', label: 'Completed' },
+];
 
 // Group todos by topic (case-insensitive) while keeping first seen display casing
 const groupTodosByTopic = (todos) => {
@@ -71,7 +78,7 @@ function App() {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  // null = dashboard, { note: null } = new note, { note } = edit note
+  // null = dashboard, { note: null, initialDate } = new note, { note } = edit note
   const [editor, setEditor] = useState(null);
 
   // Delete confirmation
@@ -81,17 +88,28 @@ function App() {
   // Success / error feedback
   const [notice, setNotice] = useState(null);
 
-  // Todos view (minimal toggle alongside Notes)
-  const [showTodos, setShowTodos] = useState(false);
+  // Active top-level view: 'notes' | 'todos' | 'calendar'
+  const [activeView, setActiveView] = useState('notes');
   const [todos, setTodos] = useState([]);
   const [todosLoading, setTodosLoading] = useState(false);
   const [todosError, setTodosError] = useState('');
   const [todosRefreshKey, setTodosRefreshKey] = useState(0);
-  // null = todo list, { todo: null, initialTopic } = new todo, { todo } = edit todo
+  // null = todo list, { todo: null, initialTopic, initialDueDate } = new todo, { todo } = edit todo
   const [todoEditor, setTodoEditor] = useState(null);
   const [busyTodoId, setBusyTodoId] = useState(null);
   const [selectedTopic, setSelectedTopic] = useState('');
   const [selectedTopicLabel, setSelectedTopicLabel] = useState('');
+  const [todoStatusFilter, setTodoStatusFilter] = useState('all');
+  const [todoToDelete, setTodoToDelete] = useState(null);
+  const [isDeletingTodo, setIsDeletingTodo] = useState(false);
+
+  // Calendar view state (persists selected month/day across editor opens)
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [selectedDate, setSelectedDate] = useState(() => getTodayKey());
+  const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
 
   // Debounce the search input so the API is not called on every keystroke
   useEffect(() => {
@@ -139,9 +157,9 @@ function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  // Load todos whenever the Todos view is opened or refreshed
+  // Load todos whenever the Todos view is opened, refreshed, or the status filter changes
   useEffect(() => {
-    if (!showTodos) return undefined;
+    if (activeView !== 'todos') return undefined;
 
     const controller = new AbortController();
     let active = true;
@@ -151,7 +169,9 @@ function App() {
       setTodosError('');
 
       try {
-        const response = await getTodos({ signal: controller.signal });
+        const completed =
+          todoStatusFilter === 'all' ? undefined : todoStatusFilter === 'completed';
+        const response = await getTodos({ completed, signal: controller.signal });
         if (!active) return;
         setTodos(response.data);
       } catch (error) {
@@ -168,26 +188,31 @@ function App() {
       active = false;
       controller.abort();
     };
-  }, [showTodos, todosRefreshKey]);
+  }, [activeView, todosRefreshKey, todoStatusFilter]);
 
   const refreshNotes = () => setRefreshKey((key) => key + 1);
   const refreshTodos = () => setTodosRefreshKey((key) => key + 1);
+  const refreshCalendar = () => setCalendarRefreshKey((key) => key + 1);
 
-  const toggleTodosView = () => {
+  const changeView = (view) => {
     setNotice(null);
     setEditor(null);
     setTodoEditor(null);
-    setSelectedTopic('');
-    setSelectedTopicLabel('');
-    setShowTodos((current) => !current);
+    setTodoToDelete(null);
+    if (view !== 'todos') {
+      setSelectedTopic('');
+      setSelectedTopicLabel('');
+      setTodoStatusFilter('all');
+    }
+    setActiveView(view);
   };
 
   const isSearchActive = debouncedSearch.length > 0;
   const editingNote = editor?.note ?? null;
 
-  const openCreateNote = () => {
+  const openCreateNote = (initialDate = '') => {
     setNotice(null);
-    setEditor({ note: null });
+    setEditor({ note: null, initialDate });
   };
 
   const openEditNote = (note) => {
@@ -228,6 +253,7 @@ function App() {
     if (isEditing || !debouncedSearch) {
       refreshNotes();
     }
+    refreshCalendar();
   };
 
   const handleConfirmDelete = async () => {
@@ -240,6 +266,7 @@ function App() {
       setNoteToDelete(null);
       setNotice({ type: 'success', message: response.message || 'Note deleted successfully' });
       refreshNotes();
+      refreshCalendar();
     } catch (error) {
       setNoteToDelete(null);
       setNotice({
@@ -303,7 +330,7 @@ function App() {
           title="No notes yet"
           description="Capture your first idea, plan, or reminder. Once you save a note, it will appear here."
           action={
-            <button type="button" className="btn btn--primary" onClick={openCreateNote}>
+            <button type="button" className="btn btn--primary" onClick={() => openCreateNote()}>
               <Plus size={16} aria-hidden="true" />
               Create your first note
             </button>
@@ -324,20 +351,22 @@ function App() {
     ? todoGroups.filter((group) => group.key === selectedTopic)
     : todoGroups;
   const visibleTodoCount = visibleTodoGroups.reduce((sum, group) => sum + group.items.length, 0);
+  const isTodoStatusFiltered = todoStatusFilter !== 'all';
+  const todoStatusLabel = todoStatusFilter === 'completed' ? 'completed' : 'active';
 
   const selectTopicFilter = (key, label = '') => {
     setSelectedTopic(key);
     setSelectedTopicLabel(label);
   };
 
-  const openCreateTodo = (initialTopic = '') => {
+  const openCreateTodo = (initialTopic = '', initialDueDate = '') => {
     setNotice(null);
-    setTodoEditor({ todo: null, initialTopic });
+    setTodoEditor({ todo: null, initialTopic, initialDueDate });
   };
 
   const openEditTodo = (todo) => {
     setNotice(null);
-    setTodoEditor({ todo, initialTopic: '' });
+    setTodoEditor({ todo, initialTopic: '', initialDueDate: '' });
   };
 
   const handleSaveTodo = async (values) => {
@@ -366,12 +395,24 @@ function App() {
       }
     }
 
+    // Keep a newly created task visible when the status filter would otherwise hide it
+    if (!isEditing) {
+      const savedCompleted = Boolean(values.completed);
+      if (
+        (todoStatusFilter === 'active' && savedCompleted) ||
+        (todoStatusFilter === 'completed' && !savedCompleted)
+      ) {
+        setTodoStatusFilter('all');
+      }
+    }
+
     setNotice({
       type: 'success',
       message:
         response.message || (isEditing ? 'Task updated successfully' : 'Task created successfully'),
     });
     refreshTodos();
+    refreshCalendar();
   };
 
   const handleToggleTodo = async (todo) => {
@@ -381,6 +422,7 @@ function App() {
     try {
       await updateTodo(todo._id, { completed: !todo.completed });
       refreshTodos();
+      refreshCalendar();
     } catch (error) {
       setNotice({
         type: 'error',
@@ -394,15 +436,24 @@ function App() {
     }
   };
 
-  const handleDeleteTodo = async (todo) => {
-    if (busyTodoId) return;
-    setBusyTodoId(todo._id);
+  const requestDeleteTodo = (todo) => {
+    setNotice(null);
+    setTodoToDelete(todo);
+  };
+
+  const handleConfirmDeleteTodo = async () => {
+    if (!todoToDelete || isDeletingTodo) return;
+
+    setIsDeletingTodo(true);
 
     try {
-      const response = await deleteTodo(todo._id);
+      const response = await deleteTodo(todoToDelete._id);
+      setTodoToDelete(null);
       setNotice({ type: 'success', message: response.message || 'Todo deleted successfully' });
       refreshTodos();
+      refreshCalendar();
     } catch (error) {
+      setTodoToDelete(null);
       setNotice({
         type: 'error',
         message: getErrorMessage(error, 'Could not delete the todo. Please try again.'),
@@ -411,7 +462,7 @@ function App() {
         refreshTodos();
       }
     } finally {
-      setBusyTodoId(null);
+      setIsDeletingTodo(false);
     }
   };
 
@@ -430,6 +481,29 @@ function App() {
             <button type="button" className="btn btn--primary" onClick={refreshTodos}>
               <RefreshCw size={16} aria-hidden="true" />
               Try again
+            </button>
+          }
+        />
+      );
+    }
+
+    if (isTodoStatusFiltered && visibleTodoGroups.length === 0) {
+      return (
+        <EmptyState
+          icon={CheckSquare}
+          title={`No ${todoStatusLabel} tasks`}
+          description={
+            selectedTopic
+              ? `There are no ${todoStatusLabel} tasks in ${selectedTopicLabel || 'this topic'}.`
+              : `You have no ${todoStatusLabel} tasks right now.`
+          }
+          action={
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={() => setTodoStatusFilter('all')}
+            >
+              Show all tasks
             </button>
           }
         />
@@ -489,7 +563,7 @@ function App() {
         groups={visibleTodoGroups}
         onToggle={handleToggleTodo}
         onEdit={openEditTodo}
-        onDelete={handleDeleteTodo}
+        onDelete={requestDeleteTodo}
         onAddToTopic={openCreateTodo}
         busyId={busyTodoId}
       />
@@ -498,104 +572,30 @@ function App() {
 
   return (
     <div className="app">
-      <Header showTodos={showTodos} onToggleTodos={toggleTodosView} />
+      <Header activeView={activeView} onChangeView={changeView} />
 
-      {showTodos ? (
-        todoEditor ? (
-          <main className="main">
-            <TodoEditor
-              initialTodo={editingTodo}
-              initialTopic={todoEditor.initialTopic || ''}
-              existingTopics={existingTopics}
-              onSave={handleSaveTodo}
-              onCancel={() => setTodoEditor(null)}
-            />
-          </main>
-        ) : (
-          <main className="main">
-            <div className="notes-heading todo-header">
-              <h1 className="notes-heading__title">Todos</h1>
-              <div className="todo-header__right">
-                {!todosLoading && !todosError && (
-                  <span className="notes-heading__count" aria-live="polite">
-                    {visibleTodoCount} {visibleTodoCount === 1 ? 'task' : 'tasks'}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="btn btn--primary"
-                  onClick={() =>
-                    openCreateTodo(
-                      selectedTopic && selectedTopic !== GENERAL_TOPIC_KEY
-                        ? selectedTopicLabel
-                        : ''
-                    )
-                  }
-                >
-                  <Plus size={18} aria-hidden="true" />
-                  New Task
-                </button>
-              </div>
-            </div>
-
-            {!todosLoading && !todosError && todoGroups.length > 0 && (
-              <nav className="todo-filters" aria-label="Filter tasks by topic">
-                <button
-                  type="button"
-                  className={`todo-filter${selectedTopic === '' ? ' todo-filter--active' : ''}`}
-                  aria-pressed={selectedTopic === ''}
-                  onClick={() => selectTopicFilter('')}
-                >
-                  All Tasks
-                  <span className="todo-filter__count">{todos.length}</span>
-                </button>
-                {todoGroups.map((group) => {
-                  const isActive = selectedTopic === group.key;
-                  return (
-                    <button
-                      key={group.key}
-                      type="button"
-                      className={`todo-filter${isActive ? ' todo-filter--active' : ''}`}
-                      aria-pressed={isActive}
-                      onClick={() => selectTopicFilter(group.key, group.label)}
-                    >
-                      {group.label}
-                      <span className="todo-filter__count">{group.items.length}</span>
-                    </button>
-                  );
-                })}
-              </nav>
-            )}
-
-            {notice && (
-              <Notice
-                type={notice.type}
-                message={notice.message}
-                onDismiss={() => setNotice(null)}
-              />
-            )}
-
-            {renderTodosArea()}
-          </main>
-        )
-      ) : editor ? (
+      {editor ? (
         <main className="main">
-          <NoteEditor initialNote={editingNote} onSave={handleSaveNote} onCancel={closeEditor} />
+          <NoteEditor
+            initialNote={editingNote}
+            initialDate={editor.initialDate || ''}
+            onSave={handleSaveNote}
+            onCancel={closeEditor}
+          />
         </main>
-      ) : (
+      ) : todoEditor ? (
         <main className="main">
-          <section className="toolbar" aria-label="Search and create notes">
-            <SearchBar value={searchTerm} onChange={setSearchTerm} />
-            <button
-              type="button"
-              className="btn btn--primary toolbar__new"
-              onClick={openCreateNote}
-            >
-              <Plus size={18} aria-hidden="true" />
-              New Note
-            </button>
-          </section>
-
+          <TodoEditor
+            initialTodo={editingTodo}
+            initialTopic={todoEditor.initialTopic || ''}
+            initialDueDate={todoEditor.initialDueDate || ''}
+            existingTopics={existingTopics}
+            onSave={handleSaveTodo}
+            onCancel={() => setTodoEditor(null)}
+          />
+        </main>
+      ) : activeView === 'calendar' ? (
+        <main className="main">
           {notice && (
             <Notice
               type={notice.type}
@@ -603,6 +603,130 @@ function App() {
               onDismiss={() => setNotice(null)}
             />
           )}
+
+          <CalendarView
+            month={calendarMonth}
+            selectedDate={selectedDate}
+            refreshKey={calendarRefreshKey}
+            onChangeMonth={setCalendarMonth}
+            onSelectDate={setSelectedDate}
+            onOpenNote={openEditNote}
+            onOpenTodo={openEditTodo}
+            onCreateNote={openCreateNote}
+            onCreateTodo={(date) => openCreateTodo('', date)}
+          />
+        </main>
+      ) : activeView === 'todos' ? (
+        <main className="main">
+          {notice && (
+            <Notice
+              type={notice.type}
+              message={notice.message}
+              onDismiss={() => setNotice(null)}
+            />
+          )}
+
+          <div className="notes-heading todo-header">
+            <h1 className="notes-heading__title">Todos</h1>
+            <div className="todo-header__right">
+              {!todosLoading && !todosError && (
+                <span className="notes-heading__count" aria-live="polite">
+                  {visibleTodoCount} {visibleTodoCount === 1 ? 'task' : 'tasks'}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() =>
+                  openCreateTodo(
+                    selectedTopic && selectedTopic !== GENERAL_TOPIC_KEY
+                      ? selectedTopicLabel
+                      : ''
+                  )
+                }
+              >
+                <Plus size={18} aria-hidden="true" />
+                New Task
+              </button>
+            </div>
+          </div>
+
+          {!todosLoading && !todosError && (todos.length > 0 || isTodoStatusFiltered) && (
+            <div className="todo-status-bar">
+              <span className="todo-status-bar__label" id="todo-status-label">
+                Status
+              </span>
+              <div className="todo-status" role="group" aria-labelledby="todo-status-label">
+                {TODO_STATUS_FILTERS.map((option) => {
+                  const isActive = todoStatusFilter === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={`todo-filter todo-status__option${isActive ? ' todo-filter--active' : ''}`}
+                      aria-pressed={isActive}
+                      onClick={() => setTodoStatusFilter(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {!todosLoading && !todosError && todoGroups.length > 0 && (
+            <nav className="todo-filters" aria-label="Filter tasks by topic">
+              <button
+                type="button"
+                className={`todo-filter${selectedTopic === '' ? ' todo-filter--active' : ''}`}
+                aria-pressed={selectedTopic === ''}
+                onClick={() => selectTopicFilter('')}
+              >
+                All Tasks
+                <span className="todo-filter__count">{todos.length}</span>
+              </button>
+              {todoGroups.map((group) => {
+                const isActive = selectedTopic === group.key;
+                return (
+                  <button
+                    key={group.key}
+                    type="button"
+                    className={`todo-filter${isActive ? ' todo-filter--active' : ''}`}
+                    aria-pressed={isActive}
+                    onClick={() => selectTopicFilter(group.key, group.label)}
+                  >
+                    {group.label}
+                    <span className="todo-filter__count">{group.items.length}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          {renderTodosArea()}
+        </main>
+      ) : (
+        <main className="main">
+          {notice && (
+            <Notice
+              type={notice.type}
+              message={notice.message}
+              onDismiss={() => setNotice(null)}
+            />
+          )}
+
+          <section className="toolbar" aria-label="Search and create notes">
+            <SearchBar value={searchTerm} onChange={setSearchTerm} />
+            <button
+              type="button"
+              className="btn btn--primary toolbar__new"
+              onClick={() => openCreateNote()}
+            >
+              <Plus size={18} aria-hidden="true" />
+              New Note
+            </button>
+          </section>
 
           <div className="notes-heading">
             <h1 className="notes-heading__title">
@@ -621,12 +745,39 @@ function App() {
 
       {noteToDelete && (
         <ConfirmDialog
-          note={noteToDelete}
+          title="Delete this note?"
+          description={
+            <>
+              &ldquo;{noteToDelete.title}&rdquo; will be permanently removed. This action cannot be
+              undone.
+            </>
+          }
+          confirmLabel="Delete note"
+          deletingLabel="Deleting..."
           isDeleting={isDeleting}
           onCancel={() => {
             if (!isDeleting) setNoteToDelete(null);
           }}
           onConfirm={handleConfirmDelete}
+        />
+      )}
+
+      {todoToDelete && (
+        <ConfirmDialog
+          title="Delete this task?"
+          description={
+            <>
+              &ldquo;{todoToDelete.title}&rdquo; will be permanently removed. This action cannot be
+              undone.
+            </>
+          }
+          confirmLabel="Delete task"
+          deletingLabel="Deleting..."
+          isDeleting={isDeletingTodo}
+          onCancel={() => {
+            if (!isDeletingTodo) setTodoToDelete(null);
+          }}
+          onConfirm={handleConfirmDeleteTodo}
         />
       )}
     </div>

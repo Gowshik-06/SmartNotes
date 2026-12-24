@@ -1,4 +1,5 @@
 const Todo = require('../models/Todo');
+const { validateOptionalDate, buildDateRangeFilter } = require('../utils/dateUtils');
 
 const MAX_TITLE_LENGTH = 100;
 const MAX_TOPIC_LENGTH = 50;
@@ -40,7 +41,7 @@ const sendError = (res, statusCode, message) =>
 // @route   GET /api/todos
 const getTodos = async (req, res, next) => {
   try {
-    const { completed, topic } = req.query;
+    const { completed, topic, startDate, endDate } = req.query;
     const filter = {};
 
     if (completed !== undefined) {
@@ -52,6 +53,20 @@ const getTodos = async (req, res, next) => {
 
     if (typeof topic === 'string' && topic.trim() !== '') {
       filter.topic = { $regex: `^${escapeRegex(topic.trim())}$`, $options: 'i' };
+    }
+
+    const { filter: dateFilter, error: dateError } = buildDateRangeFilter(
+      'dueDate',
+      startDate,
+      endDate
+    );
+
+    if (dateError) {
+      return sendError(res, 400, dateError);
+    }
+
+    if (dateFilter) {
+      Object.assign(filter, dateFilter);
     }
 
     const todos = await Todo.find(filter).sort({ completed: 1, createdAt: -1, _id: -1 });
@@ -70,7 +85,7 @@ const getTodos = async (req, res, next) => {
 // @route   POST /api/todos
 const createTodo = async (req, res, next) => {
   try {
-    const { title, completed, topic } = req.body || {};
+    const { title, completed, topic, dueDate } = req.body || {};
     const validationError = validateTitle(title);
 
     if (validationError) {
@@ -88,10 +103,18 @@ const createTodo = async (req, res, next) => {
       }
     }
 
+    if (dueDate !== undefined) {
+      const dateError = validateOptionalDate(dueDate, 'Due date');
+      if (dateError) {
+        return sendError(res, 400, dateError);
+      }
+    }
+
     const todo = await Todo.create({
       title: title.trim(),
       ...(completed !== undefined ? { completed } : {}),
       topic: topic !== undefined ? topic.trim() : '',
+      dueDate: dueDate !== undefined ? dueDate.trim() : '',
     });
 
     return res.status(201).json({
@@ -114,7 +137,7 @@ const updateTodo = async (req, res, next) => {
       return sendError(res, 400, 'Invalid todo ID');
     }
 
-    const { title, completed, topic } = req.body || {};
+    const { title, completed, topic, dueDate } = req.body || {};
     const updates = {};
 
     if (title !== undefined) {
@@ -140,8 +163,16 @@ const updateTodo = async (req, res, next) => {
       updates.topic = topic.trim();
     }
 
+    if (dueDate !== undefined) {
+      const dateError = validateOptionalDate(dueDate, 'Due date');
+      if (dateError) {
+        return sendError(res, 400, dateError);
+      }
+      updates.dueDate = dueDate.trim();
+    }
+
     if (Object.keys(updates).length === 0) {
-      return sendError(res, 400, 'Provide title, completed, or topic to update');
+      return sendError(res, 400, 'Provide title, completed, topic, or dueDate to update');
     }
 
     const todo = await Todo.findByIdAndUpdate(id, updates, {

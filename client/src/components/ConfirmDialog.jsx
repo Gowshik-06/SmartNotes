@@ -1,7 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { LoaderCircle, Trash2 } from 'lucide-react';
 
-function ConfirmDialog({ note, isDeleting, onCancel, onConfirm }) {
+function ConfirmDialog({
+  title = 'Delete this note?',
+  description,
+  confirmLabel = 'Delete note',
+  deletingLabel = 'Deleting...',
+  isDeleting = false,
+  onCancel,
+  onConfirm,
+}) {
   const dialogRef = useRef(null);
   const cancelButtonRef = useRef(null);
 
@@ -63,10 +71,10 @@ function ConfirmDialog({ note, isDeleting, onCancel, onConfirm }) {
           <Trash2 size={22} />
         </span>
         <h2 className="dialog__title" id="delete-dialog-title">
-          Delete this note?
+          {title}
         </h2>
         <p className="dialog__description" id="delete-dialog-description">
-          &ldquo;{note.title}&rdquo; will be permanently removed. This action cannot be undone.
+          {description}
         </p>
 
         <div className="dialog__actions">
@@ -90,7 +98,7 @@ function ConfirmDialog({ note, isDeleting, onCancel, onConfirm }) {
             ) : (
               <Trash2 size={16} aria-hidden="true" />
             )}
-            {isDeleting ? 'Deleting...' : 'Delete note'}
+            {isDeleting ? deletingLabel : confirmLabel}
           </button>
         </div>
       </div>

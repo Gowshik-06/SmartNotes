@@ -1,4 +1,5 @@
-import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, Check, Pencil, Plus, Trash2 } from 'lucide-react';
+import { formatDateOnly } from '../utils/dateUtils';
 
 function TodoList({ groups, onToggle, onEdit, onDelete, onAddToTopic, busyId }) {
   return (
@@ -52,7 +53,15 @@ function TodoList({ groups, onToggle, onEdit, onDelete, onAddToTopic, busyId }) 
                     {todo.completed && <Check size={14} strokeWidth={2.75} aria-hidden="true" />}
                   </button>
 
-                  <span className="todo-item__title">{todo.title}</span>
+                  <div className="todo-item__content">
+                    <span className="todo-item__title">{todo.title}</span>
+                    {todo.dueDate && (
+                      <span className="date-badge date-badge--task">
+                        <CalendarDays size={12} aria-hidden="true" />
+                        {formatDateOnly(todo.dueDate)}
+                      </span>
+                    )}
+                  </div>
 
                   <div className="todo-item__actions">
                     <button

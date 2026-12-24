@@ -1,4 +1,5 @@
 import { CalendarDays, Pencil, Trash2 } from 'lucide-react';
+import { formatDateOnly } from '../utils/dateUtils';
 
 const PASTEL_THEMES = ['yellow', 'green', 'purple', 'rose'];
 
@@ -19,6 +20,13 @@ function NoteCard({ note, colorIndex = 0, onEdit, onDelete }) {
         {note.title}
       </h2>
       <p className="note-card__preview">{getPreview(note.content)}</p>
+
+      {note.scheduledDate && (
+        <div className="date-badge date-badge--note">
+          <CalendarDays size={12} aria-hidden="true" />
+          <span>{formatDateOnly(note.scheduledDate)}</span>
+        </div>
+      )}
 
       <footer className="note-card__footer">
         <time className="note-card__date" dateTime={note.createdAt}>

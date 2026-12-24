@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, CircleAlert, LoaderCircle } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, LoaderCircle, X } from 'lucide-react';
 import { getErrorMessage } from '../api/notesApi';
 
 const MAX_TITLE_LENGTH = 100;
@@ -25,10 +25,13 @@ const validateFields = (title, content) => {
   return errors;
 };
 
-function NoteEditor({ initialNote, onSave, onCancel }) {
+function NoteEditor({ initialNote, initialDate = '', onSave, onCancel }) {
   const isEditing = Boolean(initialNote);
   const [title, setTitle] = useState(initialNote?.title ?? '');
   const [content, setContent] = useState(initialNote?.content ?? '');
+  const [scheduledDate, setScheduledDate] = useState(
+    initialNote?.scheduledDate ?? initialDate
+  );
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -56,7 +59,7 @@ function NoteEditor({ initialNote, onSave, onCancel }) {
     setFormError('');
 
     try {
-      await onSave({ title: title.trim(), content: content.trim() });
+      await onSave({ title: title.trim(), content: content.trim(), scheduledDate });
       // On success the parent closes the editor and returns to the dashboard
     } catch (error) {
       setFormError(getErrorMessage(error, 'Could not save the note. Please try again.'));
@@ -83,8 +86,8 @@ function NoteEditor({ initialNote, onSave, onCancel }) {
         </h1>
         <p className="editor__subtitle">
           {isEditing
-            ? 'Update the title or content, then save your changes.'
-            : 'Give it a clear title, write what is on your mind, and save it to your notes.'}
+            ? 'Update the title, content, or scheduled date, then save your changes.'
+            : 'Give it a clear title, write what is on your mind, and optionally schedule it on the calendar.'}
         </p>
       </div>
 
@@ -151,6 +154,37 @@ function NoteEditor({ initialNote, onSave, onCancel }) {
               {errors.content}
             </p>
           )}
+        </div>
+
+        <div className="field">
+          <label className="field__label" htmlFor="note-scheduled-date">
+            Scheduled date (optional)
+          </label>
+          <div className="date-field">
+            <input
+              id="note-scheduled-date"
+              className="field__input date-field__input"
+              type="date"
+              value={scheduledDate}
+              onChange={(event) => {
+                setScheduledDate(event.target.value);
+                if (formError) setFormError('');
+              }}
+              disabled={isSaving}
+            />
+            {scheduledDate && (
+              <button
+                type="button"
+                className="btn btn--secondary date-field__clear"
+                onClick={() => setScheduledDate('')}
+                disabled={isSaving}
+                aria-label="Clear scheduled date"
+              >
+                <X size={15} aria-hidden="true" />
+                Clear
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="editor__actions">

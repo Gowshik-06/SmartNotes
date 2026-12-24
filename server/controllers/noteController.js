@@ -1,4 +1,5 @@
 const Note = require('../models/Note');
+const { validateOptionalDate, buildDateRangeFilter } = require('../utils/dateUtils');
 
 const MAX_TITLE_LENGTH = 100;
 const MAX_CONTENT_LENGTH = 10000;
@@ -40,16 +41,24 @@ const sendError = (res, statusCode, message) =>
 // @route   POST /api/notes
 const createNote = async (req, res, next) => {
   try {
-    const { title, content } = req.body || {};
+    const { title, content, scheduledDate } = req.body || {};
     const validationError = validateNoteInput(title, content);
 
     if (validationError) {
       return sendError(res, 400, validationError);
     }
 
+    if (scheduledDate !== undefined) {
+      const dateError = validateOptionalDate(scheduledDate, 'Scheduled date');
+      if (dateError) {
+        return sendError(res, 400, dateError);
+      }
+    }
+
     const note = await Note.create({
       title: title.trim(),
       content: content.trim(),
+      scheduledDate: scheduledDate !== undefined ? scheduledDate.trim() : '',
     });
 
     return res.status(201).json({
@@ -67,10 +76,20 @@ const createNote = async (req, res, next) => {
 const getNotes = async (req, res, next) => {
   try {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const { filter: dateFilter, error: dateError } = buildDateRangeFilter(
+      'scheduledDate',
+      req.query.startDate,
+      req.query.endDate
+    );
 
-    const filter = search
-      ? { title: { $regex: escapeRegex(search), $options: 'i' } }
-      : {};
+    if (dateError) {
+      return sendError(res, 400, dateError);
+    }
+
+    const filter = {
+      ...(search ? { title: { $regex: escapeRegex(search), $options: 'i' } } : {}),
+      ...(dateFilter || {}),
+    };
 
     const notes = await Note.find(filter).sort({ createdAt: -1, _id: -1 });
 
@@ -120,18 +139,27 @@ const updateNote = async (req, res, next) => {
       return sendError(res, 400, 'Invalid note ID');
     }
 
-    const { title, content } = req.body || {};
+    const { title, content, scheduledDate } = req.body || {};
     const validationError = validateNoteInput(title, content);
 
     if (validationError) {
       return sendError(res, 400, validationError);
     }
 
-    const note = await Note.findByIdAndUpdate(
-      id,
-      { title: title.trim(), content: content.trim() },
-      { returnDocument: 'after', runValidators: true }
-    );
+    const updates = { title: title.trim(), content: content.trim() };
+
+    if (scheduledDate !== undefined) {
+      const dateError = validateOptionalDate(scheduledDate, 'Scheduled date');
+      if (dateError) {
+        return sendError(res, 400, dateError);
+      }
+      updates.scheduledDate = scheduledDate.trim();
+    }
+
+    const note = await Note.findByIdAndUpdate(id, updates, {
+      returnDocument: 'after',
+      runValidators: true,
+    });
 
     if (!note) {
       return sendError(res, 404, 'Note not found');
