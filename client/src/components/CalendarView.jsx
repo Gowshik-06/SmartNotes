@@ -46,6 +46,21 @@ const getMonthDays = (year, month) => {
 
 const getPreview = (content) => content.replace(/\s+/g, ' ').trim();
 
+const getTodoLocation = (todo) => {
+  const folderPath = Array.isArray(todo.folderPath)
+    ? todo.folderPath.filter((segment) => typeof segment === 'string' && segment.trim() !== '')
+    : [];
+  if (folderPath.length > 0) {
+    const listName = typeof todo.todoList === 'string' && todo.todoList.trim()
+      ? todo.todoList.trim()
+      : 'Unfiled';
+    return [...folderPath, listName].join(' / ');
+  }
+
+  const topic = typeof todo.topic === 'string' ? todo.topic.trim() : '';
+  return topic ? `Topic: ${topic}` : 'General';
+};
+
 function CalendarView({
   month,
   selectedDate,
@@ -345,7 +360,7 @@ function CalendarView({
                     <span className="agenda-item__body">
                       <span className="agenda-item__title">{todo.title}</span>
                       <span className="agenda-item__meta">
-                        Topic: {todo.topic?.trim() || 'General'}
+                        {getTodoLocation(todo)}
                         {todo.completed ? ' · Completed' : ''}
                       </span>
                     </span>

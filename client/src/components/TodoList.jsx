@@ -1,7 +1,15 @@
 import { CalendarDays, Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import { formatDateOnly } from '../utils/dateUtils';
 
-function TodoList({ groups, onToggle, onEdit, onDelete, onAddToTopic, busyId }) {
+function TodoList({
+  groups,
+  onToggle,
+  onEdit,
+  onDelete,
+  onAddTask,
+  busyId,
+  showGroupHeader = true,
+}) {
   return (
     <div className="todo-groups">
       {groups.map((group) => (
@@ -10,27 +18,41 @@ function TodoList({ groups, onToggle, onEdit, onDelete, onAddToTopic, busyId }) 
           className="todo-group"
           aria-label={`${group.label} tasks`}
         >
-          <div className="todo-group__header">
-            <div className="todo-group__title-row">
-              <h2 className="todo-group__title">{group.label}</h2>
-              <span className="todo-group__count">
-                {group.items.length} {group.items.length === 1 ? 'task' : 'tasks'}
-              </span>
+          {showGroupHeader && (
+            <div className="todo-group__header">
+              <div className="todo-group__heading">
+                {group.pathLabel && (
+                  <span className="todo-group__path">{group.pathLabel}</span>
+                )}
+                <div className="todo-group__title-row">
+                  <h2 className="todo-group__title">{group.label}</h2>
+                  <span className="todo-group__count">
+                    {group.items.length} {group.items.length === 1 ? 'task' : 'tasks'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn--secondary todo-group__add"
+                onClick={() =>
+                  onAddTask({
+                    folderPath: group.folderPath,
+                    todoList: group.todoList,
+                    general: group.isGeneral,
+                  })
+                }
+                aria-label={`Add task to ${group.label}`}
+              >
+                <Plus size={15} aria-hidden="true" />
+                Add task
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn--secondary todo-group__add"
-              onClick={() => onAddToTopic(group.topicValue)}
-              aria-label={`Add task to ${group.label}`}
-            >
-              <Plus size={15} aria-hidden="true" />
-              Add task
-            </button>
-          </div>
+          )}
 
           <ul className="todo-list" aria-label={`${group.label} list`}>
             {group.items.map((todo) => {
               const isBusy = busyId === todo._id;
+              const legacyTopic = typeof todo.topic === 'string' ? todo.topic.trim() : '';
 
               return (
                 <li
@@ -55,10 +77,17 @@ function TodoList({ groups, onToggle, onEdit, onDelete, onAddToTopic, busyId }) 
 
                   <div className="todo-item__content">
                     <span className="todo-item__title">{todo.title}</span>
-                    {todo.dueDate && (
-                      <span className="date-badge date-badge--task">
-                        <CalendarDays size={12} aria-hidden="true" />
-                        {formatDateOnly(todo.dueDate)}
+                    {(todo.dueDate || legacyTopic) && (
+                      <span className="todo-item__meta">
+                        {todo.dueDate && (
+                          <span className="date-badge date-badge--task">
+                            <CalendarDays size={12} aria-hidden="true" />
+                            {formatDateOnly(todo.dueDate)}
+                          </span>
+                        )}
+                        {legacyTopic && (
+                          <span className="todo-topic-badge">Topic: {legacyTopic}</span>
+                        )}
                       </span>
                     )}
                   </div>

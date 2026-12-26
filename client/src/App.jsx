@@ -3,9 +3,16 @@ import {
   CheckSquare,
   CircleAlert,
   FilePlus2,
+  FolderOpen,
+  FolderPlus,
+  Layers,
+  List,
+  ListPlus,
+  Pencil,
   Plus,
   RefreshCw,
   SearchX,
+  Trash2,
   X,
 } from 'lucide-react';
 import Header from './components/Header';
@@ -14,6 +21,8 @@ import NotesGrid from './components/NotesGrid';
 import NoteEditor from './components/NoteEditor';
 import TodoList from './components/TodoList';
 import TodoEditor from './components/TodoEditor';
+import TodoTree from './components/TodoTree';
+import NameDialog from './components/NameDialog';
 import CalendarView from './components/CalendarView';
 import EmptyState from './components/EmptyState';
 import LoadingState from './components/LoadingState';
@@ -27,45 +36,40 @@ import {
   isRequestCanceled,
   updateNote,
 } from './api/notesApi';
-import { createTodo, deleteTodo, getTodos, updateTodo } from './api/todosApi';
+import {
+  createFolder,
+  createTodo,
+  createTodoList,
+  deleteFolder,
+  deleteTodo,
+  deleteTodoList,
+  getTodos,
+  getTodoTree,
+  renameFolder,
+  renameTodoList,
+  updateTodo,
+} from './api/todosApi';
 import { getTodayKey } from './utils/dateUtils';
+import {
+  buildTodoTree,
+  findFolderNode,
+  getFolderDisplayPath,
+  groupTodosForSelection,
+  isPlacementInSelection,
+  pathKey,
+  pathStartsWith,
+  pathsEqual,
+  replacePathPrefix,
+} from './utils/todoTree';
 import './App.css';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SUCCESS_NOTICE_MS = 4000;
-const GENERAL_TOPIC_KEY = '__general__';
 const TODO_STATUS_FILTERS = [
   { value: 'all', label: 'All' },
   { value: 'active', label: 'Active' },
   { value: 'completed', label: 'Completed' },
 ];
-
-// Group todos by topic (case-insensitive) while keeping first seen display casing
-const groupTodosByTopic = (todos) => {
-  const map = new Map();
-
-  for (const todo of todos) {
-    const rawTopic = typeof todo.topic === 'string' ? todo.topic.trim() : '';
-    const key = rawTopic ? rawTopic.toLowerCase() : GENERAL_TOPIC_KEY;
-
-    if (!map.has(key)) {
-      map.set(key, {
-        key,
-        label: rawTopic || 'General',
-        topicValue: rawTopic,
-        items: [],
-      });
-    }
-
-    map.get(key).items.push(todo);
-  }
-
-  return [...map.values()].sort((a, b) => {
-    if (a.key === GENERAL_TOPIC_KEY) return 1;
-    if (b.key === GENERAL_TOPIC_KEY) return -1;
-    return a.label.localeCompare(b.label);
-  });
-};
 
 function App() {
   // Notes data
@@ -94,12 +98,22 @@ function App() {
   const [todosLoading, setTodosLoading] = useState(false);
   const [todosError, setTodosError] = useState('');
   const [todosRefreshKey, setTodosRefreshKey] = useState(0);
-  // null = todo list, { todo: null, initialTopic, initialDueDate } = new todo, { todo } = edit todo
+  // null = todo list, { todo: null, initialFolderPath, initialTodoList, ... } = new todo, { todo } = edit todo
   const [todoEditor, setTodoEditor] = useState(null);
   const [busyTodoId, setBusyTodoId] = useState(null);
-  const [selectedTopic, setSelectedTopic] = useState('');
-  const [selectedTopicLabel, setSelectedTopicLabel] = useState('');
   const [todoStatusFilter, setTodoStatusFilter] = useState('all');
+  const [todoTreeData, setTodoTreeData] = useState({
+    folders: [],
+    lists: [],
+    unfiledTaskCount: 0,
+  });
+  const [todoTreeLoading, setTodoTreeLoading] = useState(true);
+  const [todoTreeError, setTodoTreeError] = useState('');
+  // { type: 'all' } | { type: 'folder', path } | { type: 'list', path, name } | { type: 'general' }
+  const [todoSelection, setTodoSelection] = useState({ type: 'all' });
+  const [nameDialog, setNameDialog] = useState(null);
+  const [treeItemToDelete, setTreeItemToDelete] = useState(null);
+  const [isDeletingTreeItem, setIsDeletingTreeItem] = useState(false);
   const [todoToDelete, setTodoToDelete] = useState(null);
   const [isDeletingTodo, setIsDeletingTodo] = useState(false);
 
@@ -190,6 +204,35 @@ function App() {
     };
   }, [activeView, todosRefreshKey, todoStatusFilter]);
 
+  // Load the folder/list workspace tree on mount and after any todo mutation
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    const loadTree = async () => {
+      setTodoTreeLoading(true);
+      setTodoTreeError('');
+
+      try {
+        const response = await getTodoTree({ signal: controller.signal });
+        if (!active) return;
+        setTodoTreeData(response.data);
+      } catch (error) {
+        if (!active || isRequestCanceled(error)) return;
+        setTodoTreeError(getErrorMessage(error, 'Could not load folders. Please try again.'));
+      } finally {
+        if (active) setTodoTreeLoading(false);
+      }
+    };
+
+    loadTree();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [todosRefreshKey]);
+
   const refreshNotes = () => setRefreshKey((key) => key + 1);
   const refreshTodos = () => setTodosRefreshKey((key) => key + 1);
   const refreshCalendar = () => setCalendarRefreshKey((key) => key + 1);
@@ -199,9 +242,10 @@ function App() {
     setEditor(null);
     setTodoEditor(null);
     setTodoToDelete(null);
+    setNameDialog(null);
+    setTreeItemToDelete(null);
     if (view !== 'todos') {
-      setSelectedTopic('');
-      setSelectedTopicLabel('');
+      setTodoSelection({ type: 'all' });
       setTodoStatusFilter('all');
     }
     setActiveView(view);
@@ -343,30 +387,92 @@ function App() {
   };
 
   const editingTodo = todoEditor?.todo ?? null;
-  const todoGroups = groupTodosByTopic(todos);
-  const existingTopics = todoGroups
-    .filter((group) => group.key !== GENERAL_TOPIC_KEY)
-    .map((group) => group.label);
-  const visibleTodoGroups = selectedTopic
-    ? todoGroups.filter((group) => group.key === selectedTopic)
-    : todoGroups;
+  const todoTree = buildTodoTree({
+    folders: todoTreeData.folders,
+    lists: todoTreeData.lists,
+    todos,
+    unfiledTaskCount: todoTreeData.unfiledTaskCount,
+  });
+  const visibleTodoGroups = groupTodosForSelection(todos, todoSelection);
   const visibleTodoCount = visibleTodoGroups.reduce((sum, group) => sum + group.items.length, 0);
   const isTodoStatusFiltered = todoStatusFilter !== 'all';
   const todoStatusLabel = todoStatusFilter === 'completed' ? 'completed' : 'active';
 
-  const selectTopicFilter = (key, label = '') => {
-    setSelectedTopic(key);
-    setSelectedTopicLabel(label);
+  const selectedFolder =
+    todoSelection.type === 'folder' ? findFolderNode(todoTree.folders, todoSelection.path) : null;
+  const hasSelectedFolderLists = Boolean(
+    selectedFolder?.lists.some((list) => !list.implicit)
+  );
+  const isNewTaskDisabled = todoSelection.type === 'folder' && !hasSelectedFolderLists;
+
+  const getNewTaskDefaults = () => {
+    if (todoSelection.type === 'list') {
+      return {
+        folderPath: todoSelection.path,
+        todoList: todoSelection.name ?? '',
+        general: false,
+      };
+    }
+    if (todoSelection.type === 'folder') {
+      const firstList = selectedFolder?.lists.find((list) => !list.implicit)?.name ?? '';
+      return { folderPath: todoSelection.path, todoList: firstList, general: false };
+    }
+    if (todoSelection.type === 'general') {
+      return { folderPath: [], todoList: '', general: true };
+    }
+    return { folderPath: [], todoList: '', general: false };
   };
 
-  const openCreateTodo = (initialTopic = '', initialDueDate = '') => {
+  const getSelectionLabel = () => {
+    if (todoSelection.type === 'folder') {
+      return todoSelection.path[todoSelection.path.length - 1] ?? 'this folder';
+    }
+    if (todoSelection.type === 'list') return todoSelection.name || 'Unfiled';
+    if (todoSelection.type === 'general') return 'General';
+    return 'all tasks';
+  };
+
+  const findTreeTaskCount = ({ type, path, name }) => {
+    if (type === 'folder') {
+      const folder = todoTreeData.folders.find((item) => pathKey(item.path) === pathKey(path));
+      return folder?.taskCount ?? 0;
+    }
+    if (type === 'list') {
+      const list = todoTreeData.lists.find(
+        (item) =>
+          pathKey(item.folderPath) === pathKey(path) &&
+          item.name.toLowerCase() === name.toLowerCase()
+      );
+      return list?.taskCount ?? 0;
+    }
+    return 0;
+  };
+
+  const openCreateTodo = ({
+    folderPath = [],
+    todoList = '',
+    dueDate = '',
+    general = false,
+  } = {}) => {
     setNotice(null);
-    setTodoEditor({ todo: null, initialTopic, initialDueDate });
+    setTodoEditor({
+      todo: null,
+      initialFolderPath: folderPath,
+      initialTodoList: todoList,
+      initialDueDate: dueDate,
+      initialGeneral: general,
+    });
   };
 
   const openEditTodo = (todo) => {
     setNotice(null);
-    setTodoEditor({ todo, initialTopic: '', initialDueDate: '' });
+    setTodoEditor({
+      todo,
+      initialFolderPath: [],
+      initialTodoList: '',
+      initialDueDate: '',
+      initialGeneral: false,
+    });
   };
 
   const handleSaveTodo = async (values) => {
@@ -386,24 +492,24 @@ function App() {
 
     setTodoEditor(null);
 
-    // When creating under a topic while another filter is active, switch so the new task is visible
-    if (!isEditing && selectedTopic) {
-      const savedTopic = (values.topic || '').trim();
-      const savedKey = savedTopic ? savedTopic.toLowerCase() : GENERAL_TOPIC_KEY;
-      if (savedKey !== selectedTopic) {
-        selectTopicFilter(savedKey, savedTopic || 'General');
-      }
+    // If the task was moved outside the current scope, switch to its list so it stays visible
+    const savedPath = Array.isArray(values.folderPath) ? values.folderPath : [];
+    const savedList = typeof values.todoList === 'string' ? values.todoList.trim() : '';
+    if (!isPlacementInSelection(todoSelection, savedPath, savedList)) {
+      setTodoSelection(
+        savedPath.length > 0
+          ? { type: 'list', path: savedPath, name: savedList }
+          : { type: 'general' }
+      );
     }
 
-    // Keep a newly created task visible when the status filter would otherwise hide it
-    if (!isEditing) {
-      const savedCompleted = Boolean(values.completed);
-      if (
-        (todoStatusFilter === 'active' && savedCompleted) ||
-        (todoStatusFilter === 'completed' && !savedCompleted)
-      ) {
-        setTodoStatusFilter('all');
-      }
+    // Keep the saved task visible when the status filter would otherwise hide it
+    const savedCompleted = Boolean(values.completed);
+    if (
+      (todoStatusFilter === 'active' && savedCompleted) ||
+      (todoStatusFilter === 'completed' && !savedCompleted)
+    ) {
+      setTodoStatusFilter('all');
     }
 
     setNotice({
@@ -466,8 +572,323 @@ function App() {
     }
   };
 
+  const openNewFolderDialog = (parentPath = []) => {
+    setNotice(null);
+    const parentName = parentPath[parentPath.length - 1];
+    setNameDialog({
+      type: 'folder-create',
+      parentPath,
+      title: parentPath.length > 0 ? 'New subfolder' : 'New folder',
+      description:
+        parentPath.length > 0
+          ? `Create a subfolder inside "${parentName}".`
+          : 'Create a top-level folder for a topic, course, or project.',
+      label: 'Folder name',
+      initialValue: '',
+      placeholder: 'e.g. College',
+      confirmLabel: 'Create folder',
+      busyLabel: 'Creating...',
+      error: '',
+      isSubmitting: false,
+    });
+  };
+
+  const openNewListDialog = (folderPath) => {
+    setNotice(null);
+    setNameDialog({
+      type: 'list-create',
+      folderPath,
+      title: 'New todo list',
+      description: `Create an independent todo list inside "${getFolderDisplayPath(folderPath)}".`,
+      label: 'Todo list name',
+      initialValue: '',
+      placeholder: 'e.g. Assignments',
+      confirmLabel: 'Create list',
+      busyLabel: 'Creating...',
+      error: '',
+      isSubmitting: false,
+    });
+  };
+
+  const openRenameFolderDialog = (folderPath) => {
+    setNotice(null);
+    setNameDialog({
+      type: 'folder-rename',
+      folderPath,
+      title: 'Rename folder',
+      description:
+        'Subfolders, todo lists, and tasks inside it are updated automatically. Unrelated tasks are not changed.',
+      label: 'Folder name',
+      initialValue: folderPath[folderPath.length - 1] ?? '',
+      placeholder: 'Folder name',
+      confirmLabel: 'Rename folder',
+      busyLabel: 'Renaming...',
+      error: '',
+      isSubmitting: false,
+    });
+  };
+
+  const openRenameListDialog = (folderPath, name) => {
+    setNotice(null);
+    setNameDialog({
+      type: 'list-rename',
+      folderPath,
+      name,
+      title: 'Rename todo list',
+      description:
+        'Tasks in this list move with it. Other todo lists and tasks in the folder are not changed.',
+      label: 'Todo list name',
+      initialValue: name,
+      placeholder: 'Todo list name',
+      confirmLabel: 'Rename list',
+      busyLabel: 'Renaming...',
+      error: '',
+      isSubmitting: false,
+    });
+  };
+
+  const requestDeleteFolder = (path) => {
+    setNotice(null);
+    setTreeItemToDelete({
+      type: 'folder',
+      path,
+      label: path[path.length - 1] ?? 'Folder',
+      taskCount: findTreeTaskCount({ type: 'folder', path }),
+    });
+  };
+
+  const requestDeleteList = (folderPath, name) => {
+    setNotice(null);
+    setTreeItemToDelete({
+      type: 'list',
+      folderPath,
+      name,
+      label: name || 'Unfiled',
+      taskCount: findTreeTaskCount({ type: 'list', path: folderPath, name }),
+    });
+  };
+
+  const handleNameDialogConfirm = async (value) => {
+    if (!nameDialog || nameDialog.isSubmitting) return;
+    const current = nameDialog;
+    setNameDialog({ ...current, isSubmitting: true, error: '' });
+
+    try {
+      let response;
+
+      if (current.type === 'folder-create') {
+        response = await createFolder([...current.parentPath, value]);
+        const createdPath = response.data?.folder?.path ?? [...current.parentPath, value];
+        setTodoSelection({ type: 'folder', path: createdPath });
+      } else if (current.type === 'folder-rename') {
+        response = await renameFolder(current.folderPath, value);
+        const renamedPath = response.data?.folder?.path ?? [
+          ...current.folderPath.slice(0, -1),
+          value,
+        ];
+        const renamedName = renamedPath[renamedPath.length - 1];
+        setTodoSelection((previous) => {
+          if (
+            (previous.type === 'folder' || previous.type === 'list') &&
+            pathStartsWith(previous.path ?? [], current.folderPath)
+          ) {
+            const nextPath = replacePathPrefix(previous.path, current.folderPath, renamedName);
+            return previous.type === 'folder'
+              ? { type: 'folder', path: nextPath }
+              : { ...previous, path: nextPath };
+          }
+          return previous;
+        });
+      } else if (current.type === 'list-create') {
+        response = await createTodoList(current.folderPath, value);
+        setTodoSelection({
+          type: 'list',
+          path: response.data?.list?.folderPath ?? current.folderPath,
+          name: response.data?.list?.name ?? value,
+        });
+      } else if (current.type === 'list-rename') {
+        response = await renameTodoList(current.folderPath, current.name, value);
+        const nextName = response.data?.list?.name ?? value;
+        setTodoSelection((previous) =>
+          previous.type === 'list' &&
+          pathsEqual(previous.path, current.folderPath) &&
+          (previous.name ?? '') === current.name
+            ? { ...previous, name: nextName }
+            : previous
+        );
+      }
+
+      setNameDialog(null);
+      setNotice({ type: 'success', message: response?.message || 'Saved successfully' });
+      refreshTodos();
+      refreshCalendar();
+    } catch (error) {
+      setNameDialog((previous) =>
+        previous
+          ? {
+              ...previous,
+              isSubmitting: false,
+              error: getErrorMessage(error, 'Could not save. Please try again.'),
+            }
+          : previous
+      );
+    }
+  };
+
+  const handleConfirmDeleteTreeItem = async () => {
+    if (!treeItemToDelete || isDeletingTreeItem) return;
+    const item = treeItemToDelete;
+    setIsDeletingTreeItem(true);
+
+    try {
+      let response;
+
+      if (item.type === 'folder') {
+        response = await deleteFolder(item.path);
+        if (
+          (todoSelection.type === 'folder' || todoSelection.type === 'list') &&
+          pathStartsWith(todoSelection.path ?? [], item.path)
+        ) {
+          const parentPath = item.path.slice(0, -1);
+          setTodoSelection(
+            parentPath.length > 0 ? { type: 'folder', path: parentPath } : { type: 'all' }
+          );
+        }
+      } else {
+        response = await deleteTodoList(item.folderPath, item.name);
+        if (
+          todoSelection.type === 'list' &&
+          pathsEqual(todoSelection.path, item.folderPath) &&
+          (todoSelection.name ?? '') === item.name
+        ) {
+          setTodoSelection({ type: 'folder', path: item.folderPath });
+        }
+      }
+
+      setTreeItemToDelete(null);
+      setNotice({ type: 'success', message: response.message || 'Deleted successfully' });
+      refreshTodos();
+      refreshCalendar();
+    } catch (error) {
+      setTreeItemToDelete(null);
+      setNotice({
+        type: 'error',
+        message: getErrorMessage(error, 'Could not delete. Please try again.'),
+      });
+      if (error?.response?.status === 404) refreshTodos();
+    } finally {
+      setIsDeletingTreeItem(false);
+    }
+  };
+
+  const renderTodoScopeHeader = () => {
+    let icon = <Layers size={18} aria-hidden="true" />;
+    let eyebrow = 'Workspace';
+    let title = 'All tasks';
+    let description = 'Browse folders and lists, or view every task in one place.';
+    let actions = null;
+
+    if (todoSelection.type === 'folder') {
+      const path = todoSelection.path;
+      icon = <FolderOpen size={18} aria-hidden="true" />;
+      eyebrow = path.length > 1 ? getFolderDisplayPath(path.slice(0, -1)) : 'Folder';
+      title = path[path.length - 1] ?? 'Folder';
+      description = 'Tasks from this folder and its nested subfolders and todo lists.';
+      actions = (
+        <>
+          <button
+            type="button"
+            className="btn btn--primary todo-scope__action"
+            onClick={() => openNewListDialog(path)}
+          >
+            <ListPlus size={15} aria-hidden="true" />
+            New list
+          </button>
+          <button
+            type="button"
+            className="btn btn--secondary todo-scope__action"
+            onClick={() => openNewFolderDialog(path)}
+          >
+            <FolderPlus size={15} aria-hidden="true" />
+            New subfolder
+          </button>
+          <button
+            type="button"
+            className="icon-button todo-scope__icon-button"
+            onClick={() => openRenameFolderDialog(path)}
+            aria-label={`Rename folder: ${title}`}
+            title="Rename folder"
+          >
+            <Pencil size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-button icon-button--danger todo-scope__icon-button"
+            onClick={() => requestDeleteFolder(path)}
+            aria-label={`Delete folder: ${title}`}
+            title="Delete folder"
+          >
+            <Trash2 size={16} aria-hidden="true" />
+          </button>
+        </>
+      );
+    } else if (todoSelection.type === 'list') {
+      const path = todoSelection.path;
+      const name = todoSelection.name ?? '';
+      icon = <List size={18} aria-hidden="true" />;
+      eyebrow = `Todo list · ${getFolderDisplayPath(path)}`;
+      title = name || 'Unfiled';
+      description = name
+        ? 'An independent todo list inside this folder.'
+        : 'Tasks in this folder that are not assigned to a named list.';
+      actions = name ? (
+        <>
+          <button
+            type="button"
+            className="icon-button todo-scope__icon-button"
+            onClick={() => openRenameListDialog(path, name)}
+            aria-label={`Rename todo list: ${name}`}
+            title="Rename todo list"
+          >
+            <Pencil size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-button icon-button--danger todo-scope__icon-button"
+            onClick={() => requestDeleteList(path, name)}
+            aria-label={`Delete todo list: ${name}`}
+            title="Delete todo list"
+          >
+            <Trash2 size={16} aria-hidden="true" />
+          </button>
+        </>
+      ) : null;
+    } else if (todoSelection.type === 'general') {
+      icon = <List size={18} aria-hidden="true" />;
+      eyebrow = 'Todo list';
+      title = 'General';
+      description = 'Tasks without a folder. Existing topic labels are kept as badges.';
+    }
+
+    return (
+      <div className="todo-scope">
+        <div className="todo-scope__main">
+          <span className="todo-scope__icon" aria-hidden="true">
+            {icon}
+          </span>
+          <div className="todo-scope__text">
+            <p className="todo-scope__eyebrow">{eyebrow}</p>
+            <h2 className="todo-scope__title">{title}</h2>
+            <p className="todo-scope__description">{description}</p>
+          </div>
+        </div>
+        {actions && <div className="todo-scope__actions">{actions}</div>}
+      </div>
+    );
+  };
+
   const renderTodosArea = () => {
-    if (todosLoading) {
+    if (todosLoading || (todoTreeLoading && todos.length === 0)) {
       return <LoadingState message="Loading todos..." />;
     }
 
@@ -487,15 +908,18 @@ function App() {
       );
     }
 
+    let content;
+
     if (isTodoStatusFiltered && visibleTodoGroups.length === 0) {
-      return (
+      const scopeLabel = getSelectionLabel();
+      content = (
         <EmptyState
           icon={CheckSquare}
           title={`No ${todoStatusLabel} tasks`}
           description={
-            selectedTopic
-              ? `There are no ${todoStatusLabel} tasks in ${selectedTopicLabel || 'this topic'}.`
-              : `You have no ${todoStatusLabel} tasks right now.`
+            todoSelection.type === 'all'
+              ? `You have no ${todoStatusLabel} tasks right now.`
+              : `There are no ${todoStatusLabel} tasks in ${scopeLabel}.`
           }
           action={
             <button
@@ -508,65 +932,198 @@ function App() {
           }
         />
       );
-    }
-
-    if (todos.length === 0 && !selectedTopic) {
-      return (
+    } else if (
+      todos.length === 0 &&
+      !isTodoStatusFiltered &&
+      !todoTreeError &&
+      todoTreeData.folders.length === 0 &&
+      !todoTreeData.unfiledTaskCount
+    ) {
+      content = (
         <EmptyState
           icon={CheckSquare}
           title="No todos yet"
-          description="Organize tasks into topics like College Work, Personal, or Project Development."
-          action={
-            <button type="button" className="btn btn--primary" onClick={() => openCreateTodo('')}>
-              <Plus size={16} aria-hidden="true" />
-              Add your first task
-            </button>
-          }
-        />
-      );
-    }
-
-    if (visibleTodoGroups.length === 0) {
-      const label = selectedTopicLabel || 'this topic';
-      const topicPrefill = selectedTopic === GENERAL_TOPIC_KEY ? '' : selectedTopicLabel;
-
-      return (
-        <EmptyState
-          icon={CheckSquare}
-          title={`No tasks in ${label}`}
-          description="Add a new task under this topic or return to All Tasks."
+          description="Create a folder, add a todo list inside it, then add your tasks. You can nest subfolders as deeply as you need."
           action={
             <div className="todo-empty-actions">
               <button
                 type="button"
                 className="btn btn--primary"
-                onClick={() => openCreateTodo(topicPrefill)}
+                onClick={() => openNewFolderDialog([])}
               >
-                <Plus size={16} aria-hidden="true" />
-                Add task
+                <FolderPlus size={16} aria-hidden="true" />
+                New folder
               </button>
               <button
                 type="button"
                 className="btn btn--secondary"
-                onClick={() => selectTopicFilter('')}
+                onClick={() => openCreateTodo({ general: true })}
               >
-                All Tasks
+                <Plus size={16} aria-hidden="true" />
+                Quick add to General
               </button>
             </div>
           }
         />
       );
+    } else if (visibleTodoGroups.length === 0) {
+      if (todoSelection.type === 'folder') {
+        content = (
+          <EmptyState
+            icon={FolderOpen}
+            title="No tasks in this folder yet"
+            description="Create a todo list in this folder, add a subfolder, or add tasks to one of its lists."
+            action={
+              <div className="todo-empty-actions">
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => openNewListDialog(todoSelection.path)}
+                >
+                  <ListPlus size={16} aria-hidden="true" />
+                  New list
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() => openNewFolderDialog(todoSelection.path)}
+                >
+                  <FolderPlus size={16} aria-hidden="true" />
+                  New subfolder
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() => setTodoSelection({ type: 'all' })}
+                >
+                  All tasks
+                </button>
+              </div>
+            }
+          />
+        );
+      } else if (todoSelection.type === 'list') {
+        const listName = todoSelection.name ?? '';
+        const isUnfiled = !listName;
+        content = (
+          <EmptyState
+            icon={List}
+            title={`No tasks in ${getSelectionLabel()}`}
+            description={
+              isUnfiled
+                ? 'Move a task into a named list from the task editor.'
+                : 'Add the first task to this independent todo list.'
+            }
+            action={
+              <div className="todo-empty-actions">
+                {!isUnfiled && (
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() =>
+                      openCreateTodo({
+                        folderPath: todoSelection.path,
+                        todoList: listName,
+                      })
+                    }
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                    Add task
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() => setTodoSelection({ type: 'folder', path: todoSelection.path })}
+                >
+                  Back to folder
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() => setTodoSelection({ type: 'all' })}
+                >
+                  All tasks
+                </button>
+              </div>
+            }
+          />
+        );
+      } else if (todoSelection.type === 'general') {
+        content = (
+          <EmptyState
+            icon={CheckSquare}
+            title="No tasks in General"
+            description="Unfiled tasks appear here. Choose General (unfiled) in the task editor, or create a folder for structured lists."
+            action={
+              <div className="todo-empty-actions">
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => openCreateTodo({ general: true })}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  Add task
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() => setTodoSelection({ type: 'all' })}
+                >
+                  All tasks
+                </button>
+              </div>
+            }
+          />
+        );
+      } else {
+        content = (
+          <EmptyState
+            icon={CheckSquare}
+            title="No tasks yet"
+            description="Create a folder and a todo list, then add tasks. You can also use New Task to pick a folder or General."
+            action={
+              <div className="todo-empty-actions">
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => openCreateTodo()}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  New task
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  onClick={() => openNewFolderDialog([])}
+                >
+                  <FolderPlus size={16} aria-hidden="true" />
+                  New folder
+                </button>
+              </div>
+            }
+          />
+        );
+      }
+    } else {
+      content = (
+        <TodoList
+          groups={visibleTodoGroups}
+          onToggle={handleToggleTodo}
+          onEdit={openEditTodo}
+          onDelete={requestDeleteTodo}
+          onAddTask={openCreateTodo}
+          busyId={busyTodoId}
+          showGroupHeader={!(todoSelection.type === 'list' || todoSelection.type === 'general')}
+        />
+      );
     }
 
     return (
-      <TodoList
-        groups={visibleTodoGroups}
-        onToggle={handleToggleTodo}
-        onEdit={openEditTodo}
-        onDelete={requestDeleteTodo}
-        onAddToTopic={openCreateTodo}
-        busyId={busyTodoId}
-      />
+      <>
+        {renderTodoScopeHeader()}
+        {content}
+      </>
     );
   };
 
@@ -587,9 +1144,12 @@ function App() {
         <main className="main">
           <TodoEditor
             initialTodo={editingTodo}
-            initialTopic={todoEditor.initialTopic || ''}
+            initialFolderPath={todoEditor.initialFolderPath || []}
+            initialTodoList={todoEditor.initialTodoList || ''}
+            initialGeneral={Boolean(todoEditor.initialGeneral)}
             initialDueDate={todoEditor.initialDueDate || ''}
-            existingTopics={existingTopics}
+            folders={todoTreeData.folders}
+            todoLists={todoTreeData.lists}
             onSave={handleSaveTodo}
             onCancel={() => setTodoEditor(null)}
           />
@@ -613,7 +1173,7 @@ function App() {
             onOpenNote={openEditNote}
             onOpenTodo={openEditTodo}
             onCreateNote={openCreateNote}
-            onCreateTodo={(date) => openCreateTodo('', date)}
+            onCreateTodo={(date) => openCreateTodo({ dueDate: date })}
           />
         </main>
       ) : activeView === 'todos' ? (
@@ -637,12 +1197,12 @@ function App() {
               <button
                 type="button"
                 className="btn btn--primary"
-                onClick={() =>
-                  openCreateTodo(
-                    selectedTopic && selectedTopic !== GENERAL_TOPIC_KEY
-                      ? selectedTopicLabel
-                      : ''
-                  )
+                onClick={() => openCreateTodo(getNewTaskDefaults())}
+                disabled={isNewTaskDisabled}
+                title={
+                  isNewTaskDisabled
+                    ? 'Create a todo list in this folder first'
+                    : 'Add a new task'
                 }
               >
                 <Plus size={18} aria-hidden="true" />
@@ -675,36 +1235,18 @@ function App() {
             </div>
           )}
 
-          {!todosLoading && !todosError && todoGroups.length > 0 && (
-            <nav className="todo-filters" aria-label="Filter tasks by topic">
-              <button
-                type="button"
-                className={`todo-filter${selectedTopic === '' ? ' todo-filter--active' : ''}`}
-                aria-pressed={selectedTopic === ''}
-                onClick={() => selectTopicFilter('')}
-              >
-                All Tasks
-                <span className="todo-filter__count">{todos.length}</span>
-              </button>
-              {todoGroups.map((group) => {
-                const isActive = selectedTopic === group.key;
-                return (
-                  <button
-                    key={group.key}
-                    type="button"
-                    className={`todo-filter${isActive ? ' todo-filter--active' : ''}`}
-                    aria-pressed={isActive}
-                    onClick={() => selectTopicFilter(group.key, group.label)}
-                  >
-                    {group.label}
-                    <span className="todo-filter__count">{group.items.length}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          )}
-
-          {renderTodosArea()}
+          <div className="todo-workspace">
+            <TodoTree
+              tree={todoTree}
+              selection={todoSelection}
+              onSelect={setTodoSelection}
+              onNewFolder={() => openNewFolderDialog([])}
+              loading={todoTreeLoading}
+              error={todoTreeError}
+              onRetry={refreshTodos}
+            />
+            <div className="todo-content">{renderTodosArea()}</div>
+          </div>
         </main>
       ) : (
         <main className="main">
@@ -778,6 +1320,65 @@ function App() {
             if (!isDeletingTodo) setTodoToDelete(null);
           }}
           onConfirm={handleConfirmDeleteTodo}
+        />
+      )}
+
+      {nameDialog && (
+        <NameDialog
+          kind={nameDialog.type.startsWith('list') ? 'list' : 'folder'}
+          title={nameDialog.title}
+          description={nameDialog.description}
+          label={nameDialog.label}
+          initialValue={nameDialog.initialValue}
+          placeholder={nameDialog.placeholder}
+          confirmLabel={nameDialog.confirmLabel}
+          busyLabel={nameDialog.busyLabel}
+          isSubmitting={nameDialog.isSubmitting}
+          error={nameDialog.error}
+          onClearError={() =>
+            setNameDialog((previous) =>
+              previous && previous.error ? { ...previous, error: '' } : previous
+            )
+          }
+          onCancel={() => {
+            if (!nameDialog.isSubmitting) setNameDialog(null);
+          }}
+          onConfirm={handleNameDialogConfirm}
+        />
+      )}
+
+      {treeItemToDelete && (
+        <ConfirmDialog
+          title={
+            treeItemToDelete.type === 'folder'
+              ? 'Delete this folder?'
+              : 'Delete this todo list?'
+          }
+          description={
+            treeItemToDelete.type === 'folder' ? (
+              <>
+                &ldquo;{treeItemToDelete.label}&rdquo; and all subfolders, todo lists, and{' '}
+                {treeItemToDelete.taskCount}{' '}
+                {treeItemToDelete.taskCount === 1 ? 'task' : 'tasks'} inside it will be
+                permanently removed. Unrelated folders and tasks are not affected. This action
+                cannot be undone.
+              </>
+            ) : (
+              <>
+                &ldquo;{treeItemToDelete.label}&rdquo; and{' '}
+                {treeItemToDelete.taskCount}{' '}
+                {treeItemToDelete.taskCount === 1 ? 'task' : 'tasks'} in it will be permanently
+                removed. Other todo lists and tasks are not affected. This action cannot be undone.
+              </>
+            )
+          }
+          confirmLabel={treeItemToDelete.type === 'folder' ? 'Delete folder' : 'Delete list'}
+          deletingLabel="Deleting..."
+          isDeleting={isDeletingTreeItem}
+          onCancel={() => {
+            if (!isDeletingTreeItem) setTreeItemToDelete(null);
+          }}
+          onConfirm={handleConfirmDeleteTreeItem}
         />
       )}
     </div>
